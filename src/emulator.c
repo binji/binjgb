@@ -13,6 +13,7 @@
 #endif
 
 #include "emulator.h"
+#include "ps2keyboard.h"
 
 #define MAX_CART_INFOS (MAXIMUM_ROM_SIZE / MINIMUM_ROM_SIZE)
 #define VIDEO_RAM_SIZE KILOBYTES(16)
@@ -481,18 +482,6 @@ typedef struct {
   u8 transferred_bits;
 } Serial;
 
-/* PS/2 keyboard attached to the serial port. Each scan code is sent as two
- * externally-clocked serial bytes containing the 11-bit PS/2 frame (start
- * bit, 8 data bits LSB first, odd parity, stop bit). This is host input, so
- * it is not part of the save state. */
-#define PS2_QUEUE_SIZE 64
-typedef struct {
-  u8 queue[PS2_QUEUE_SIZE];
-  u8 head;
-  u8 tail;
-  Bool connected;
-} Ps2Keyboard;
-
 typedef struct {
   Bool write;
   Bool read;
@@ -862,7 +851,6 @@ struct Emulator {
 #define DMA_TICKS 648
 #define DMA_DELAY_TICKS 8
 #define SERIAL_TICKS (CPU_TICKS_PER_SECOND / 8192)
-#define PS2_TICKS 336
 #define JOYP_INTERRUPT_WAIT_TICKS 10000 /* Arbitrary. */
 
 /* Video */
@@ -1068,7 +1056,6 @@ static void timer_synchronize(Emulator*);
 static void calculate_next_ppu_intr(Emulator*);
 static void calculate_next_serial_intr(Emulator*);
 static Bool serial_start_external_transfer(Emulator*);
-static Bool ps2_pop(Emulator*, u8* byte);
 
 static MemoryTypeAddressPair make_pair(MemoryMapType type, Address addr) {
   MemoryTypeAddressPair result;
@@ -2662,7 +2649,8 @@ static void write_io(Emulator* e, MaskedAddress addr, u8 value) {
         SERIAL.transferred_bits = 0;
         if (SERIAL.clock == SERIAL_CLOCK_INTERNAL) {
           /* Nothing drives the data line unless the keyboard has data. */
-          if (!ps2_pop(e, &SERIAL.incoming)) {
+          if (!ps2_keyboard_pop_serial_byte(&e->ps2_keyboard,
+                                            &SERIAL.incoming)) {
             SERIAL.incoming = 0xff;
           }
         } else {
@@ -4088,23 +4076,13 @@ static void calculate_next_serial_intr(Emulator* e) {
   calculate_next_intr(e);
 }
 
-static Bool ps2_pop(Emulator* e, u8* byte) {
-  Ps2Keyboard* kb = &e->ps2_keyboard;
-  if (kb->head == kb->tail) {
-    return FALSE;
-  }
-  *byte = kb->queue[kb->head];
-  kb->head = (kb->head + 1) % PS2_QUEUE_SIZE;
-  return TRUE;
-}
-
 /* If the game is waiting on an externally-clocked transfer and the keyboard
  * has data, start clocking the next byte in. */
 static Bool serial_start_external_transfer(Emulator* e) {
   if (!SERIAL.transferring || SERIAL.clock != SERIAL_CLOCK_EXTERNAL || SERIAL.external_active) {
     return FALSE;
   }
-  if (!ps2_pop(e, &SERIAL.incoming)) {
+  if (!ps2_keyboard_pop_serial_byte(&e->ps2_keyboard, &SERIAL.incoming)) {
     return FALSE;
   }
   SERIAL.external_active = TRUE;
@@ -5176,46 +5154,10 @@ error:
   return NULL;
 }
 
-static Bool ps2_push(Ps2Keyboard* kb, u8 byte) {
-  u8 next_tail = (kb->tail + 1) % PS2_QUEUE_SIZE;
-  if (next_tail == kb->head) {
+Bool emulator_queue_ps2_scan_code(Emulator* e, PS2ScanCode scan_code) {
+  if (!ps2_keyboard_queue_scan_code(&e->ps2_keyboard, scan_code)) {
     return FALSE;
   }
-  kb->queue[kb->tail] = byte;
-  kb->tail = next_tail;
-  return TRUE;
-}
-
-Bool emulator_queue_ps2_scan_code(Emulator* e, u8 scan_code) {
-  Ps2Keyboard* kb = &e->ps2_keyboard;
-  if (!kb->connected) {
-    return FALSE;
-  }
-  /* Each scan code needs two queue slots. */
-  u32 used = (kb->tail + PS2_QUEUE_SIZE - kb->head) % PS2_QUEUE_SIZE;
-  if (used + 2 > PS2_QUEUE_SIZE - 1) {
-    return FALSE;
-  }
-
-  /* Odd parity: the parity bit makes the total number of 1s odd. */
-  u8 ones = 0;
-  int i;
-  for (i = 0; i < 8; ++i) {
-    ones += (scan_code >> i) & 1;
-  }
-  u8 parity = (ones & 1) ? 0 : 1;
-
-  /* The serial port shifts MSB first, so the 11-bit frame is laid out as:
-   *   byte 0: start(0) d0 d1 d2 d3 d4 d5 d6
-   *   byte 1: d7 parity stop(1) 0 0 0 0 0 */
-  u8 frame0 = 0;
-  for (i = 0; i < 7; ++i) {
-    frame0 |= ((scan_code >> i) & 1) << (6 - i);
-  }
-  u8 frame1 = (scan_code & 0x80) | (parity << 6) | (1 << 5);
-  ps2_push(kb, frame0);
-  ps2_push(kb, frame1);
-
   /* The game may already be waiting for a byte. */
   serial_synchronize(e);
   if (serial_start_external_transfer(e)) {
@@ -5225,7 +5167,7 @@ Bool emulator_queue_ps2_scan_code(Emulator* e, u8 scan_code) {
 }
 
 void emulator_clear_ps2_queue(Emulator* e) {
-  e->ps2_keyboard.head = e->ps2_keyboard.tail = 0;
+  ps2_keyboard_clear(&e->ps2_keyboard);
 }
 
 void emulator_set_ps2_keyboard_connected(Emulator* e, Bool connected) {
