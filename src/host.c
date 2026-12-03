@@ -12,6 +12,7 @@
 #include "host-gl.h"
 #include "host-ui.h"
 #include "joypad.h"
+#include "ps2keyboard.h"
 #include "rewind.h"
 
 #define HOOK0(name)                           \
@@ -155,6 +156,75 @@ static HostKeycode scancode_to_keycode(SDL_Scancode scancode) {
   return s_map[scancode];
 }
 
+/* Returns the PS/2 set 2 make code for |keycode|, or PS2_SCANCODE_UNKNOWN if
+ * unmapped. Sets |*extended| if the key requires a PS2_SCANCODE_EXTENDED
+ * prefix. */
+static PS2ScanCode ps2_keyboard_make_code(HostKeycode keycode, Bool* extended) {
+  switch (keycode) {
+    case HOST_KEYCODE_INSERT:
+    case HOST_KEYCODE_HOME:
+    case HOST_KEYCODE_PAGEUP:
+    case HOST_KEYCODE_DELETE:
+    case HOST_KEYCODE_END:
+    case HOST_KEYCODE_PAGEDOWN:
+    case HOST_KEYCODE_RIGHT:
+    case HOST_KEYCODE_LEFT:
+    case HOST_KEYCODE_DOWN:
+    case HOST_KEYCODE_UP:
+    case HOST_KEYCODE_KP_DIVIDE:
+    case HOST_KEYCODE_KP_ENTER:
+    case HOST_KEYCODE_APPLICATION:
+    case HOST_KEYCODE_LGUI:
+    case HOST_KEYCODE_RCTRL:
+    case HOST_KEYCODE_RALT:
+    case HOST_KEYCODE_RGUI:
+      *extended = TRUE;
+      break;
+    default:
+      *extended = FALSE;
+      break;
+  }
+  switch (keycode) {
+#define S(NAME) case HOST_KEYCODE_##NAME: return PS2_SCANCODE_##NAME;
+    FOREACH_HOST_KEYCODE(S)
+#undef S
+    default: return PS2_SCANCODE_UNKNOWN;
+  }
+}
+
+/* Queues the full make (press) or break (release) sequence for |keycode|.
+ * Returns FALSE if the key is unmapped. */
+static Bool ps2_keyboard_send_key(Emulator* e, HostKeycode keycode,
+                                  Bool released) {
+  Bool extended;
+  PS2ScanCode code = ps2_keyboard_make_code(keycode, &extended);
+  if (code == PS2_SCANCODE_UNKNOWN) {
+    return FALSE;
+  }
+
+  if (extended) {
+    emulator_queue_ps2_scan_code(e, PS2_SCANCODE_EXTENDED);
+  }
+  if (released) {
+    emulator_queue_ps2_scan_code(e, PS2_SCANCODE_BREAK);
+  }
+  emulator_queue_ps2_scan_code(e, code);
+  return TRUE;
+}
+
+/* While Caps Lock is on, keys go to the emulated PS/2 keyboard instead of the
+ * joypad and hotkeys. Returns TRUE if the event was consumed. */
+static Bool host_send_ps2_key(Host* host, const SDL_KeyboardEvent* key,
+                              HostKeycode keycode) {
+  Emulator* e = host_get_emulator(host);
+  if (!emulator_get_ps2_keyboard_connected(e) || key->repeat ||
+      keycode == HOST_KEYCODE_CAPSLOCK || !(SDL_GetModState() & KMOD_CAPS)) {
+    return FALSE;
+  }
+
+  return ps2_keyboard_send_key(e, keycode, key->type == SDL_KEYUP);
+}
+
 Bool host_poll_events(Host* host) {
   Emulator* e = host_get_emulator(host);
   Bool running = TRUE;
@@ -166,6 +236,14 @@ Bool host_poll_events(Host* host) {
       case SDL_KEYDOWN:
       case SDL_KEYUP: {
         HostKeycode keycode = scancode_to_keycode(event.key.keysym.scancode);
+        if (!host_ui_capture_keyboard(host->ui) &&
+            host_send_ps2_key(host, &event.key, keycode)) {
+          /* Still release joypad buttons held before Caps Lock was on. */
+          if (event.type == SDL_KEYUP) {
+            host->key_state[keycode] = FALSE;
+          }
+          break;
+        }
         if (!host_ui_capture_keyboard(host->ui)) {
           host->key_state[keycode] = event.type == SDL_KEYDOWN;
         }
@@ -462,6 +540,7 @@ Host* host_new(const HostInit *init, Emulator* e) {
   host->hook_ctx.e = e;
   host->hook_ctx.user_data = host->init.hooks.user_data;
   CHECK(SUCCESS(host_init(host, e)));
+  emulator_set_ps2_keyboard_connected(e, host->init.ps2_keyboard);
   return host;
 error:
   xfree(host);

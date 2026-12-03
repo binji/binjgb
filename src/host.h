@@ -89,7 +89,35 @@ extern "C" {
   _(LEFT)                       \
   _(DOWN)                       \
   _(UP)                         \
-  _(LSHIFT)
+  _(LSHIFT)                     \
+  _(RSHIFT)                     \
+  _(LCTRL)                      \
+  _(RCTRL)                      \
+  _(LALT)                       \
+  _(RALT)                       \
+  _(LGUI)                       \
+  _(RGUI)                       \
+  _(APPLICATION)                \
+  _(INSERT)                     \
+  _(CAPSLOCK)                   \
+  _(SCROLLLOCK)                 \
+  _(NUMLOCKCLEAR)               \
+  _(KP_0)                       \
+  _(KP_1)                       \
+  _(KP_2)                       \
+  _(KP_3)                       \
+  _(KP_4)                       \
+  _(KP_5)                       \
+  _(KP_6)                       \
+  _(KP_7)                       \
+  _(KP_8)                       \
+  _(KP_9)                       \
+  _(KP_PERIOD)                  \
+  _(KP_DIVIDE)                  \
+  _(KP_MULTIPLY)                \
+  _(KP_MINUS)                   \
+  _(KP_PLUS)                    \
+  _(KP_ENTER)
 
 typedef enum HostKeycode {
   HOST_KEYCODE_UNKNOWN,
@@ -128,6 +156,7 @@ typedef struct HostInit {
   RewindInit rewind;
   const char* joypad_filename;
   Bool use_sgb_border;
+  Bool ps2_keyboard;
 } HostInit;
 
 typedef struct HostConfig {
