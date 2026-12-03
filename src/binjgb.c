@@ -60,7 +60,7 @@ static u32 s_random_seed = 0xcabba6e5;
 static u32 s_builtin_palette;
 static Bool s_force_dmg;
 static Bool s_use_sgb_border;
-static Bool s_ps2_keyboard = TRUE;
+static Bool s_ps2_keyboard;
 static u32 s_cgb_color_curve;
 static u32 s_render_scale = 4;
 
@@ -320,8 +320,8 @@ static void usage(int argc, char** argv) {
       "                            2: Gambatte/Gameboy Online\n"
       "     --force-dmg          force running as a DMG (original gameboy)\n"
       "     --sgb-border         draw the super gameboy border\n"
-      "     --no-ps2-keyboard    don't send keys to an emulated PS/2 keyboard\n"
-      "                          on the serial port while Caps Lock is on\n",
+      "     --ps2-keyboard       send keys to an emulated PS/2 keyboard on the\n"
+      "                          serial port while Caps Lock is on\n",
       argv[0]);
 }
 
@@ -336,7 +336,7 @@ void parse_arguments(int argc, char** argv) {
     {'C', "cgb-color", 1},
     {0, "force-dmg", 0},
     {0, "sgb-border", 0},
-    {0, "no-ps2-keyboard", 0},
+    {0, "ps2-keyboard", 0},
   };
 
   struct OptionParser* parser = option_parser_new(
@@ -395,8 +395,8 @@ void parse_arguments(int argc, char** argv) {
               s_force_dmg = TRUE;
             } else if (strcmp(result.option->long_name, "sgb-border") == 0) {
               s_use_sgb_border = TRUE;
-            } else if (strcmp(result.option->long_name, "no-ps2-keyboard") == 0) {
-              s_ps2_keyboard = FALSE;
+            } else if (strcmp(result.option->long_name, "ps2-keyboard") == 0) {
+              s_ps2_keyboard = TRUE;
             } else {
               abort();
             }

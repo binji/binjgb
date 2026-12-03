@@ -204,8 +204,8 @@ Keys:
 While Caps Lock is on, keys are sent to an emulated PS/2 keyboard attached to
 the serial port instead of the joypad and the shortcuts above. Each scan code
 is sent as two externally-clocked serial bytes holding the 11-bit PS/2 frame
-(start bit, 8 data bits LSB first, odd parity, stop bit). Use
-`--no-ps2-keyboard` to disable it.
+(start bit, 8 data bits LSB first, odd parity, stop bit). It is disabled by
+default; use `--ps2-keyboard` to enable it.
 
 ## INI file
 
@@ -265,7 +265,7 @@ sgb-border=0
 # Lock is on.
 # 0=Disable
 # 1=Enable
-ps2-keyboard=1
+ps2-keyboard=0
 ```
 
 The INI file is loaded before parsing the command line flags, so you can use
